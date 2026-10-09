@@ -303,5 +303,39 @@ class DailySetActivityUrls(unittest.TestCase):
 		self.assertEqual(len(found), 2)
 
 
+class ExploreOnBingSection(unittest.TestCase):
+	"""A section this market does not ship and one still rendering differ."""
+
+	def _driver(self, containers=None):
+		if containers is None:
+			return FakeDriver()
+
+		return FakeDriver(children={(By.ID, "exploreonbing"): containers})
+
+	def _container(self, displayed, link_count):
+		links = [FakeElement(text=f"card {i}") for i in range(link_count)]
+
+		return FakeElement(displayed=displayed, children={(By.TAG_NAME, "a"): links})
+
+	def test_an_absent_section_is_empty_rather_than_an_error(self):
+		# en-US ships no such section at all, and that is not a failure.
+		self.assertEqual(selectors_for(self._driver()).get_explore_on_bing_elements(), [])
+
+	def test_a_rendered_section_returns_its_cards(self):
+		found = selectors_for(
+			self._driver([self._container(True, 3)])
+		).get_explore_on_bing_elements()
+
+		self.assertEqual(len(found), 3)
+
+	def test_a_section_that_is_still_rendering_is_not_reported_as_absent(self):
+		# Flattening this to [] is what made the caller skip a section that
+		# was on the page, so the two have to stay distinguishable.
+		with self.assertRaises(element_selectors.ElementNotReady):
+			selectors_for(
+				self._driver([self._container(True, 0)])
+			).get_explore_on_bing_elements()
+
+
 if __name__ == "__main__":
 	unittest.main()

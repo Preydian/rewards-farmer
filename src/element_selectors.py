@@ -265,8 +265,17 @@ class ElementSelectionUtils:
 	# ------------------------------------------------------------------
 
 	def get_explore_on_bing_elements(self):
+		"""The Explore on Bing cards, or [] where this variant ships no section.
+
+		ElementNotReady is deliberately not caught. A section that is in the
+		page and still rendering is a different answer from one this market
+		does not ship, and flattening both to [] is what let a slow render be
+		reported as absent.
+		"""
 		try:
 			container = self._container_by_id("exploreonbing")
+		except ElementNotReady:
+			raise
 		except NoSuchElementException:
 			return []
 

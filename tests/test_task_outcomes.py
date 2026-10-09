@@ -15,6 +15,7 @@ import os
 import sys
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -26,7 +27,7 @@ from selenium.common.exceptions import (
 
 import rewards_tasks
 from element_selectors import ElementNotReady
-from fakes import FakeDriver
+from fakes import FakeDriver, FakeElement
 from rewards_tasks import ElementNeverAppeared, task_failure_report
 
 # Long enough for one poll, short enough that the suite stays quick.
@@ -97,6 +98,82 @@ class WaitClassification(unittest.TestCase):
 			make_tasks().wait_for_element(missing, timeout=BRIEF)
 
 		self.assertIn("points breakdown", str(caught.exception))
+
+
+class ExploreOnBingWait(unittest.TestCase):
+	"""A section that hydrates late is not a section this market lacks.
+
+	The task used to read the section once on arrival, and the earn page
+	does not finish rendering it that early. An intermittent [SKIP] for a
+	section that was really on offer was the result.
+	"""
+
+	def _tasks(self, section_reads):
+		tasks = make_tasks()
+		tasks.switch_to_earn_page = lambda: None
+		tasks.elements = types.SimpleNamespace(get_explore_on_bing_elements=section_reads)
+
+		return tasks
+
+	def test_a_section_that_is_never_there_is_absence(self):
+		# en-US ships none, which stays a [SKIP].
+		with self.assertRaises(ElementNeverAppeared):
+			self._tasks(lambda: []).complete_explore_on_bing_tasks(section_timeout=BRIEF)
+
+	def test_a_section_that_is_there_but_never_fills_is_not_absence(self):
+		# On the page and still rendering, so it may have left points behind.
+		# That is a [FAIL], and folding it into the skip message hid it.
+		def half_rendered():
+			raise ElementNotReady("'exploreonbing' is present but no visible copy has content yet")
+
+		with self.assertRaises(TimeoutException) as caught:
+			self._tasks(half_rendered).complete_explore_on_bing_tasks(section_timeout=BRIEF)
+
+		self.assertNotIsInstance(caught.exception, ElementNeverAppeared)
+
+	def test_it_does_not_conclude_absence_from_a_single_read(self):
+		reads = []
+
+		def counted():
+			reads.append(None)
+
+			return []
+
+		with self.assertRaises(ElementNeverAppeared):
+			self._tasks(counted).complete_explore_on_bing_tasks(section_timeout=BRIEF)
+
+		self.assertGreater(len(reads), 1)
+
+	def test_a_section_that_arrives_late_is_worked_rather_than_skipped(self):
+		reads = []
+		clicked = []
+
+		def slow_section():
+			reads.append(None)
+
+			return [] if len(reads) < 2 else [FakeElement(text="Search on Bing")]
+
+		tasks = self._tasks(slow_section)
+		tasks.move_to_and_click = clicked.append
+		tasks.keyboard = types.SimpleNamespace(send_keys=lambda keys: None)
+		tasks.tab_utils = types.SimpleNamespace(
+			switch_to_other_tab=lambda: None,
+			close_all_other_tabs=lambda *args, **kwargs: None,
+		)
+		tasks.elements.extract_card_descriptions = lambda card: "Search on Bing for the weather"
+		tasks.elements.get_bing_search_bar = lambda: "the search bar"
+		tasks.elements.card_is_complete = lambda card: True
+
+		# Patching sleep keeps the polling loop instant; the real one would
+		# add the task's own 2-3s pause per card to the suite.
+		with mock.patch.object(rewards_tasks.time, "sleep"), mock.patch.object(
+			rewards_tasks.queries, "search_query_for_task", return_value="weather"
+		):
+			tasks.complete_explore_on_bing_tasks(section_timeout=5)
+
+		# A first read that found nothing must not have ended the task.
+		self.assertGreater(len(reads), 1)
+		self.assertEqual(len(clicked), 1)
 
 
 class ExistingTimeoutHandlers(unittest.TestCase):

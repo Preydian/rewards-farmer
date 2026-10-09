@@ -218,17 +218,30 @@ class RewardsTaskUtils:
 
 		self.tab_utils.close_all_other_tabs(exceptions=[main_tab])
 
-	def complete_explore_on_bing_tasks(self):
+	def complete_explore_on_bing_tasks(self, section_timeout: int = 15):
 		self.switch_to_earn_page()
 
-		explore_on_bing_links = self.elements.get_explore_on_bing_elements()
+		# The section hydrates after the rest of the earn page, so a single read
+		# on arrival intermittently finds nothing and reports a section that is
+		# actually offered as absent. The default is 15s rather than the 10s
+		# wait_for_element uses, because this runs after the daily set has
+		# navigated away and the earn page re-renders from scratch first.
+		#
+		# The getter raises rather than returning empty, so an expired wait still
+		# carries why. Absent throughout raises NoSuchElementException, which
+		# wait_for_element turns into ElementNeverAppeared and complete_all_tasks
+		# reports as [SKIP]. A section that was on the page and never filled
+		# raises ElementNotReady and is reported as [FAIL] instead, because that
+		# one may have left points behind.
+		def rendered_explore_on_bing_links():
+			links = self.elements.get_explore_on_bing_elements()
 
-		if not explore_on_bing_links:
-			# Raise rather than return, so complete_all_tasks reports this as
-			# [SKIP]. Returning quietly made it print [OK] for a task that never
-			# ran, which is exactly the kind of false success a scheduled run
-			# must not produce.
-			raise NoSuchElementException("no Explore on Bing section in this UI variant")
+			if not links:
+				raise NoSuchElementException("no Explore on Bing section in this UI variant")
+
+			return links
+
+		explore_on_bing_links = self.wait_for_element(rendered_explore_on_bing_links, section_timeout)
 
 		for card in explore_on_bing_links:
 			desc = self.elements.extract_card_descriptions(card)
